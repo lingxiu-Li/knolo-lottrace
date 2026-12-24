@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LotTrace | recall review lab</title>
+<style>
+:root{color-scheme:light;--ink:#172735;--muted:#576a77;--line:#dbdfdd;--paper:#f5f5ef;--white:#fff;--accent:#aa382e;--good:#206b55}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 system-ui,sans-serif}main{width:min(1100px,100%);padding:36px 20px 48px;margin:auto}.eyebrow{font-size:12px;font-weight:800;letter-spacing:.14em;color:var(--good)}h1{font-size:clamp(29px,5vw,50px);line-height:1.04;margin:8px 0 13px}h2{font-size:19px;line-height:1.2;margin:0 0 12px}p{margin:0 0 12px}.intro{max-width:730px;color:var(--muted)}.controls,.panel{background:var(--white);border:1px solid var(--line);border-radius:14px;padding:20px;margin-top:18px}.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.controls label{font-weight:700;margin-right:6px}button{background:#fff;border:1px solid #b7c2bd;padding:10px 14px;border-radius:9px;font:inherit;font-weight:700;cursor:pointer;color:var(--ink)}button:focus-visible{outline:3px solid #1f8b76;outline-offset:2px}button[aria-pressed=true]{background:#e8f3ef;border-color:#277b63;color:#174d3d}.danger[aria-pressed=true]{background:#fde8e3;color:var(--accent);border-color:var(--accent)}.status{border-radius:10px;padding:10px 14px;background:#e8f3ef;color:var(--good);font-weight:800;margin:15px 0}.status.hold{background:#fde8e3;color:var(--accent)}.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.metric{background:var(--white);border:1px solid var(--line);border-radius:12px;padding:15px}.metric strong{display:block;font-size:30px;line-height:1.1;margin:6px 0;font-variant-numeric:tabular-nums}.metric small,.detail{color:var(--muted)}.two{display:grid;grid-template-columns:1.15fr .85fr;gap:14px}.table{max-width:100%;overflow:auto}table{border-collapse:collapse;min-width:100%;font-size:14px}th,td{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left}th{color:var(--muted);font-weight:600}tr.affected td:first-child{font-weight:800;color:var(--accent)}.badge{font-size:12px;border-radius:4px;padding:2px 6px;background:#e8f3ef;color:var(--good);white-space:nowrap}.badge.bad{background:#fde8e3;color:var(--accent)}.flow{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.flow span{padding:6px 9px;border-radius:6px;background:#f0f2ef;font-family:monospace}.flow span.hot{color:var(--accent);background:#fde8e3}.legend{font-size:13px;color:var(--muted)}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;background:#f0f2ef;padding:10px;border-radius:8px}footer{margin-top:22px;color:var(--muted);font-size:13px}#pin{overflow-wrap:anywhere}
+@media(max-width:700px){main{padding:21px 14px}.two{grid-template-columns:1fr}.stats{grid-template-columns:1fr}.controls,.panel{padding:15px}.metric{padding:13px;display:flex;gap:13px;align-items:center;justify-content:space-between}.metric strong{font-size:25px;order:2}}
+</style></head><body><main>
+<div class="eyebrow">KNOWLEDGE PACK DEMO  /  SYNTHETIC DATA</div><h1>LotTrace</h1>
+<p class="intro">One suspect lot can travel through a mixed batch, a later split, and a shipment. See why a simple current-stock search misses downstream material. Switch the suspect lot, or break the ledger, and watch the original calculator re-evaluate the result.</p>
+<div class="controls"><label>Suspect lot</label><button data-suspect="A" aria-pressed="true">A · source</button><button data-suspect="X" aria-pressed="false">X · intermediate</button><button data-suspect="C" aria-pressed="false">C · independent</button><button id="broken" class="danger" aria-pressed="false">Break mass balance</button></div>
+<div id="status" class="status" role="status"></div>
+<div class="stats" id="stats"></div>
+<div class="two">
+<section class="panel"><h2>Lineage &amp; current inventory</h2><div class="flow"><span data-lot="A">A ─┐</span><span data-lot="B">B ─┴→</span><span data-lot="X">X ─→</span><span data-lot="Z">Z</span><span data-lot="Y">↳ Y</span><span data-lot="C">C (separate)</span></div><p class="legend">Red = affected by selected suspect; tags are derived from the calculator, not precomputed answers.</p><div id="inventory" class="table"></div></section>
+<section class="panel"><h2>Already dispatched</h2><p class="detail">A shipment is not still on the shelf. Review outbound references separately.</p><div id="shipments"></div><h2 style="margin-top:20px">Mass check</h2><div id="mass"></div></section>
+</div>
+<section class="panel"><h2>What a receipt proves</h2><p>This calculator is a synthetic audit aid. The exported Knolo pack independently provides six retrievable rules; <code>receipt verify</code> and <code>receipt cite</code> verify the pinned query integrity, not physical custody, contamination or authorization to act.</p><p id="pin" class="detail"></p><details><summary>See original input and calculated output</summary><pre id="raw"></pre></details></section>
+<footer>No network calls, private data, actual inventory changes, or customer notifications. Use competent human review and actual source records before any real decision.</footer></main>
+<script>
+/**
+ * Synthetic lot lineage audit. Input masses are integer grams, no conversion
+ * or estimated contamination fractions. A result is a planning aid only.
+ */
+const check=(ok,msg)=>{if(!ok)throw new Error(msg)}
+const text=x=>typeof x==='string' && x.trim()===x && x.length>0 && x.length<=120
+const integer=x=>Number.isSafeInteger(x) && x>=0
+const mass=x=>integer(x)&&x>0
+const plus=(a,b)=>{const n=a+b;check(integer(n),'mass overflow');return n}
+const sum=xs=>xs.reduce(plus,0)
+const sortById=(a,b)=>a.id<b.id?-1:a.id>b.id?1:0
+function object(x){return x!==null && typeof x==='object' && !Array.isArray(x)}
+function cleanId(x){check(text(x),'invalid or empty identifier');return x}
+function analyze(input) {
+  let at='initial';const lots=new Map(),events=new Set(),ships=[];
+  let initial=0,waste=0,shipped=0
+  try {
+    check(object(input)&&Array.isArray(input.lots)&&Array.isArray(input.events)&&Array.isArray(input.suspects),'expected lots, events and suspects arrays')
+    check(input.unit==='g','unit must be g (integer grams)')
+    for(const row of input.lots){
+      check(object(row)&&mass(row.grams),'invalid initial lot mass')
+      let id=cleanId(row.id);check(!lots.has(id),'duplicate lot '+id)
+      initial=plus(initial,row.grams);lots.set(id,{id,grams:row.grams,ancestors:new Set([id])})
+    }
+    for(const e of input.events){
+      check(object(e),'invalid event');at=cleanId(e.id);check(!events.has(at),'duplicate event')
+      const consume=(id,n)=>{
+        cleanId(id);check(mass(n),'invalid consumed mass');const l=lots.get(id)
+        check(l,'unknown source lot '+id)
+        check(l.grams>=n,'insufficient mass in '+id)
+        return l
+      }
+      if(e.type==='transform'){
+        check(Array.isArray(e.inputs)&&e.inputs.length>0&&Array.isArray(e.outputs)&&e.outputs.length>0&&integer(e.wasteGrams),'invalid transformation')
+        let used=new Set(),created=new Set(),parents=new Set()
+        let ins=e.inputs.map(x=>{
+          check(object(x),'invalid input')
+          const l=consume(x.lot,x.grams);check(!used.has(l.id),'duplicate source lot in transform');used.add(l.id)
+          for(const z of l.ancestors) parents.add(z)
+          return {l,n:x.grams}
+        })
+        let outs=e.outputs.map(x=>{
+          check(object(x)&&mass(x.grams),'invalid output mass');let id=cleanId(x.id)
+          check(!lots.has(id)&&!created.has(id),'output lot already exists: '+id);created.add(id)
+          return {id,grams:x.grams,ancestors:new Set([...parents,id])}
+        })
+        check(sum(ins.map(x=>x.n))===plus(sum(outs.map(x=>x.grams)),e.wasteGrams),'unbalanced transformation')
+        for(const x of ins)x.l.grams-=x.n
+        for(const x of outs)lots.set(x.id,x)
+        waste=plus(waste,e.wasteGrams)
+      }else if(e.type==='ship'){
+        const l=consume(e.lot,e.grams);check(text(e.destination),'invalid destination reference')
+        l.grams-=e.grams;shipped=plus(shipped,e.grams)
+        ships.push({id:at,lot:l.id,grams:e.grams,destination:e.destination})
+      }else if(e.type==='discard'){
+        const l=consume(e.lot,e.grams);l.grams-=e.grams;waste=plus(waste,e.grams)
+      }else throw new Error('unknown event type')
+      events.add(at)
+      check(initial===sum([sum([...lots.values()].map(x=>x.grams)),waste,shipped]),'mass conservation failed')
+    }
+    at='suspects'
+    check(input.suspects.length>0,'at least one suspect lot required')
+    const suspect=new Set(input.suspects.map(cleanId))
+    for(const id of suspect)check(lots.has(id),'unknown suspect lot '+id)
+    const affected=l=>[...suspect].some(x=>l.ancestors.has(x))
+    const affectedIds=[...lots.values()].filter(affected).map(l=>l.id).sort()
+    const quarantine=[...lots.values()].filter(l=>l.grams>0&&affected(l)).map(l=>({id:l.id,grams:l.grams})).sort(sortById)
+    const shippedToReview=ships.filter(s=>affected(lots.get(s.lot))).sort(sortById)
+    let remaining=sum([...lots.values()].map(l=>l.grams))
+    return {status:'REVIEW_READY',unit:'g',inventory:[...lots.values()].map(l=>({id:l.id,grams:l.grams,lineage:[...l.ancestors].sort()})).sort(sortById),affectedIds,quarantine,shippedToReview,audit:{initial,remaining,shipped,waste,quarantineGrams:sum(quarantine.map(x=>x.grams)),shippedReviewGrams:sum(shippedToReview.map(x=>x.grams)),conserved:initial===sum([remaining,shipped,waste])}}
+  }catch(e){
+    // The caller receives no partial "safe" plan after any inconsistent event.
+    return {status:'HOLD',error:{at,message:e.message},quarantine:null,shippedToReview:null,audit:null}
+  }
+}
+
+const base={"unit":"g","lots":[{"id":"A","grams":1200},{"id":"B","grams":800},{"id":"C","grams":500}],"events":[{"id":"mix-1","type":"transform","inputs":[{"lot":"A","grams":600},{"lot":"B","grams":400}],"outputs":[{"id":"X","grams":450},{"id":"Y","grams":500}],"wasteGrams":50},{"id":"split-2","type":"transform","inputs":[{"lot":"X","grams":300}],"outputs":[{"id":"Z","grams":290}],"wasteGrams":10},{"id":"ship-1","type":"ship","lot":"Y","grams":200,"destination":"OUT-7"},{"id":"ship-2","type":"ship","lot":"C","grams":200,"destination":"OUT-9"},{"id":"discard-1","type":"discard","lot":"B","grams":100}],"suspects":["A"]};
+const proofPin={"sha256":"dc8b98608c6912477e2e05b5c17968ce2a5c4792d1de215abbfa3db38fd6d4ac","stateRoot":"sha256-4a6172bc8a0d557cacf3858c0113d41613eb53832d4caca3d25b7a674a4029aa","bytes":14125,"chunks":12};
+let suspect='A',broken=false;
+const $=s=>document.querySelector(s);
+const number=n=>n===undefined?'—':n.toLocaleString('en-US')+' g';
+function render(){
+ const input=structuredClone(base);input.suspects=[suspect];if(broken)input.events[0].wasteGrams=49;
+ const r=analyze(input),ok=r.status==='REVIEW_READY';
+ for(const b of document.querySelectorAll('[data-suspect]'))b.setAttribute('aria-pressed',String(b.dataset.suspect===suspect));
+ $('#broken').setAttribute('aria-pressed',String(broken));
+ $('#status').className='status'+(ok?'':' hold');
+ $('#status').textContent=ok?'REVIEW READY — proposed review scope only':'HOLD — '+r.error.at+': '+r.error.message;
+ $('#stats').innerHTML=[['Quarantine review',r.audit?.quarantineGrams,'affected current stock'],['Dispatch review',r.audit?.shippedReviewGrams,'affected shipped mass'],['Inventory remaining',r.audit?.remaining,'all recorded lots']].map(([label,v,desc])=>'<div class="metric"><div>'+label+'<br><small>'+desc+'</small></div><strong>'+number(v)+'</strong></div>').join('');
+ const ids=new Set(r.affectedIds??[]);
+ document.querySelectorAll('[data-lot]').forEach(e=>e.classList.toggle('hot',ids.has(e.dataset.lot)));
+ $('#inventory').innerHTML=ok?'<table><thead><tr><th>Lot</th><th>Remaining</th><th>Lineage</th><th>Action scope</th></tr></thead><tbody>'+r.inventory.map(l=>'<tr class="'+(ids.has(l.id)?'affected':'')+'"><td>'+l.id+'</td><td>'+number(l.grams)+'</td><td>'+l.lineage.join(', ')+'</td><td><span class="badge '+(ids.has(l.id)?'bad':'')+'">'+(ids.has(l.id)?'Review':'Not implicated')+'</span></td></tr>').join('')+'</tbody></table>':'No partial inventory or recall result is emitted after a failed check.';
+ $('#shipments').innerHTML=ok?(r.shippedToReview.length?r.shippedToReview.map(s=>'<div class="status hold">'+s.destination+' · '+s.lot+' · '+number(s.grams)+'</div>').join(''):'<p>No affected outbound reference in this synthetic data.</p>'):'Dispatch scope withheld.';
+ $('#mass').textContent=ok?number(r.audit.initial)+' = '+number(r.audit.remaining)+' held + '+number(r.audit.shipped)+' dispatched + '+number(r.audit.waste)+' waste.':'Mass check failed; correct source record.';
+ $('#pin').textContent='Pinned pack SHA-256: '+proofPin.sha256+' · State root: '+proofPin.stateRoot;
+ $('#raw').textContent=JSON.stringify({input,result:r},null,2)
+}
+for(const b of document.querySelectorAll('[data-suspect]'))b.onclick=()=>{suspect=b.dataset.suspect;render()};
+$('#broken').onclick=()=>{broken=!broken;render()};
+render();
+</script></body></html>
