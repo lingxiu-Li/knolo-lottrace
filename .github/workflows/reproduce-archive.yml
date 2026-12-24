@@ -1,0 +1,51 @@
+name: Reproduce submitted LotTrace archive
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['22', '24']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify exact submitted archive and extract
+        shell: python
+        run: |
+          from pathlib import Path
+          import hashlib, zipfile
+          p = Path("lottrace-source.zip")
+          assert hashlib.sha256(p.read_bytes()).hexdigest() == "60b8a14cb83c20f452d3e7a600fe73aa5e1beb492d3e2538ef85a4489e380d3b"
+          with zipfile.ZipFile(p) as z:
+              z.extractall("source")
+          assert Path("source/fresh-proof/skills.v5").read_bytes() == Path("skills.v5").read_bytes()
+          print("Exact submitted archive and pack verified")
+      - name: Install pinned dependencies
+        working-directory: source
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run calculator and interactive review tests
+        working-directory: source
+        run: node --test lottrace.test.mjs review/interactions.test.mjs
+      - name: Verify standalone lab matches engine
+        working-directory: source
+        run: node review/build.mjs --check
+      - name: Replay all six submitted receipts and reject corrupted copy
+        working-directory: source
+        run: python verify_saved.py
+      - name: Rebuild pack and obtain six fresh MCP receipts
+        working-directory: source
+        run: python verify_pack.py rebuilt-proof
